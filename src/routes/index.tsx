@@ -12,10 +12,22 @@ import { STLExporter } from "three/examples/jsm/exporters/STLExporter.js";
 import { CustomLampGeometry } from "../components/CustomLampGeometry";
 import { useControls } from "leva";
 
+import { LampBase } from "../components/LampBase";
 
 function App() {
   const groupRef = useRef<THREE.Group>(null);
-  const { height, twist, ridges, ridgeDepth, profileTop, profileControl1, profileControl2, bottomWidth, color, alpha } = useControls({
+  const {
+    height,
+    twist,
+    ridges,
+    ridgeDepth,
+    profileTop,
+    profileControl1,
+    profileControl2,
+    bottomWidth,
+    color,
+    alpha,
+  } = useControls({
     height: { value: 100, min: 50, max: 400, step: 1 }, // Height in mm
     // Width is now fixed to 32mm radius (64mm dia) to match the base
     twist: { value: Math.PI * 2, min: 0, max: Math.PI * 6, step: 0.1 },
@@ -51,10 +63,20 @@ function App() {
           Export STL
         </button>
       </div>
-      <Canvas className="h-full w-full" shadows camera={{ position: [0, height, height * 2.5], fov: 45 }}>
-        <OrbitControls makeDefault target={[0, height / 2, 0]} minDistance={10} maxDistance={1000} />
+      <Canvas
+        className="h-full w-full"
+        shadows
+        camera={{ position: [0, height, height * 2.5], fov: 45 }}
+      >
+        <OrbitControls
+          makeDefault
+          target={[0, height / 2, 0]}
+          minDistance={10}
+          maxDistance={1000}
+        />
         <Environment preset="studio" />
         <group ref={groupRef}>
+          <LampBase scale={10} color={color} />
           <mesh position={[0, 0, 0]}>
             <CustomLampGeometry
               height={height}
@@ -67,7 +89,12 @@ function App() {
               profileControl1={profileControl1}
               profileControl2={profileControl2}
             />
-            <meshStandardMaterial color={color} opacity={alpha} transparent side={2} />
+            <meshStandardMaterial
+              color={color}
+              opacity={alpha}
+              transparent
+              side={2}
+            />
           </mesh>
         </group>
       </Canvas>
