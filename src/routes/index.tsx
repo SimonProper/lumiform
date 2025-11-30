@@ -76,8 +76,12 @@ function App() {
         />
         <Environment preset="studio" />
         <group ref={groupRef}>
-          <LampBase scale={10} color={color} />
-          <mesh position={[0, 0, 0]}>
+          <LampBase
+            color={color}
+          />
+          <mesh
+            position={[0, 0, 0]}
+          >
             <CustomLampGeometry
               height={height}
               width={bottomWidth / 2} // Radius = Diameter / 2
