@@ -12,6 +12,81 @@ interface CustomLampGeometryProps {
     profileControl1?: number; // Control point 1 (pulls lower 1/3)
     profileControl2?: number; // Control point 2 (pulls upper 2/3)
     holeRadius?: number;      // Radius of the cutout for the base
+    ridgeProfile?: [number, number, number, number]; // Bezier control points [x1, y1, x2, y2]
+}
+
+// Helper class for Cubic Bezier solving (similar to bezier-easing)
+class CubicBezier {
+    cx: number;
+    bx: number;
+    ax: number;
+    cy: number;
+    by: number;
+    ay: number;
+
+    constructor(p1x: number, p1y: number, p2x: number, p2y: number) {
+        // Calculate the polynomial coefficients, implicit first and last control points are (0,0) and (1,1).
+        this.cx = 3.0 * p1x;
+        this.bx = 3.0 * (p2x - p1x) - this.cx;
+        this.ax = 1.0 - this.cx - this.bx;
+
+        this.cy = 3.0 * p1y;
+        this.by = 3.0 * (p2y - p1y) - this.cy;
+        this.ay = 1.0 - this.cy - this.by;
+    }
+
+    sampleCurveX(t: number) {
+        // `ax t^3 + bx t^2 + cx t' expanded using Horner's rule.
+        return ((this.ax * t + this.bx) * t + this.cx) * t;
+    }
+
+    sampleCurveY(t: number) {
+        return ((this.ay * t + this.by) * t + this.cy) * t;
+    }
+
+    sampleCurveDerivativeX(t: number) {
+        return (3.0 * this.ax * t + 2.0 * this.bx) * t + this.cx;
+    }
+
+    solveCurveX(x: number, epsilon: number = 1e-6) {
+        let t0;
+        let t1;
+        let t2;
+        let x2;
+        let d2;
+        let i;
+
+        // First try a few iterations of Newton's method -- normally very fast.
+        for (t2 = x, i = 0; i < 8; i++) {
+            x2 = this.sampleCurveX(t2) - x;
+            if (Math.abs(x2) < epsilon) return t2;
+            d2 = this.sampleCurveDerivativeX(t2);
+            if (Math.abs(d2) < 1e-6) break;
+            t2 = t2 - x2 / d2;
+        }
+
+        // No solution found - use bi-section
+        t0 = 0.0;
+        t1 = 1.0;
+        t2 = x;
+
+        if (t2 < t0) return t0;
+        if (t2 > t1) return t1;
+
+        while (t0 < t1) {
+            x2 = this.sampleCurveX(t2);
+            if (Math.abs(x2 - x) < epsilon) return t2;
+            if (x2 > x) t1 = t2;
+            else t0 = t2;
+            t2 = (t1 - t0) * 0.5 + t0;
+        }
+
+        return t2;
+    }
+
+    solve(x: number) {
+        return this.sampleCurveY(this.solveCurveX(x));
+    }
 }
 
 export function CustomLampGeometry({
@@ -24,11 +99,22 @@ export function CustomLampGeometry({
     profileControl1 = 1,
     profileControl2 = 1,
     holeRadius = 0,
+    ridgeProfile = [0.5, 0, 0.5, 1], // Default linear-ish
 }: CustomLampGeometryProps) {
+    // Pre-calculate the bezier solver when the profile changes
+    const ridgeBezier = useMemo(() => {
+        const [x1, y1, x2, y2] = ridgeProfile;
+        // Validate inputs to prevent NaNs
+        if (isNaN(x1) || isNaN(y1) || isNaN(x2) || isNaN(y2)) {
+            return new CubicBezier(0.5, 0, 0.5, 1); // Fallback
+        }
+        return new CubicBezier(x1, y1, x2, y2);
+    }, [ridgeProfile]);
+
     const { vertices, indices, uvs, normals } = useMemo(() => {
-        // Resolution parameters
-        const heightSegments = 300;
-        const radialSegments = 300;
+        // Resolution parameters - reduced to prevent WebGL context loss
+        const heightSegments = 100;
+        const radialSegments = 100;
 
         const indicesArr = [];
         const verticesArr = [];
@@ -71,20 +157,18 @@ export function CustomLampGeometry({
             const currentTwist = twist * smoothTwist;
             const twistedTheta = theta + currentTwist;
 
-            // Apply ridges (Meringue style: fat ridges, sharp valleys)
-            // We map sin(-1..1) to (0..1) and apply a power to shape it
+            // Apply ridges using the custom bezier profile
             const sineWave = Math.sin(theta * ridges);
             const normalizedWave = (sineWave + 1) / 2; // 0 to 1
-            // Power < 1 makes it rounder/fatter, Power > 1 makes it spikier/flatter valleys
-            // 1.5 gives a smooth, organic profile with flatter valleys
-            const shapedWave = Math.pow(normalizedWave, 1.5);
 
-            // Fade out ridges at the bottom to match the base ring
-            // We use a smoothstep-like transition over the first 10% of height
-            const ridgeFade = Math.min(1, v * 10);
+            // Use the bezier solver to shape the wave
+            const shapedWave = ridgeBezier.solve(normalizedWave);
+
+            // NO FADE: Ridges go all the way to the bottom.
+            // The bottom cap will adapt to this wavy shape.
 
             // Center the wave so it goes in and out (-0.5 to 0.5)
-            const ridgeOffset = (shapedWave - 0.5) * ridgeDepth * ridgeFade;
+            const ridgeOffset = (shapedWave - 0.5) * ridgeDepth;
             const currentRadius = currentBaseRadius + ridgeOffset;
 
             const x = currentRadius * Math.cos(twistedTheta);
@@ -143,39 +227,61 @@ export function CustomLampGeometry({
 
         // 3. Generate Bottom Cap (if holeRadius is provided)
         if (holeRadius > 0) {
-            // We need a ring of vertices at y=0 with radius = holeRadius
-            // These will be appended to the end of the vertices array
-            const innerRingStartIndex = verticesArr.length / 3;
+            // We need two rings for the bottom cap to ensure flat shading:
+            // 1. Outer ring (duplicates the shell bottom position but with DOWN normals)
+            // 2. Inner ring (at holeRadius with DOWN normals)
 
-            for (let x = 0; x <= radialSegments; x++) {
-                const u = x / radialSegments;
-                const theta = u * Math.PI * 2;
+            const capStartIndex = verticesArr.length / 3;
 
-                // Inner ring position (y=0)
-                const xPos = holeRadius * Math.cos(theta);
-                const zPos = holeRadius * Math.sin(theta);
+            // Generate both rings
+            for (let ring = 0; ring < 2; ring++) {
+                const isOuter = ring === 0;
 
-                verticesArr.push(xPos, 0, zPos);
-                uvsArr.push(u, 0); // UVs for bottom cap
-                normalsArr.push(0, -1, 0); // Pointing down
+                for (let x = 0; x <= radialSegments; x++) {
+                    const u = x / radialSegments;
+
+                    let xPos, zPos;
+
+                    if (isOuter) {
+                        // For outer ring, use EXACTLY the same position as the shell at v=0
+                        // This guarantees they match perfectly.
+                        const pos = getPosition(u, 0);
+                        xPos = pos.x;
+                        zPos = pos.z;
+                    } else {
+                        // Inner ring is a perfect circle
+                        const theta = u * Math.PI * 2;
+                        xPos = holeRadius * Math.cos(theta);
+                        zPos = holeRadius * Math.sin(theta);
+                    }
+
+                    verticesArr.push(xPos, 0, zPos);
+                    uvsArr.push(u, isOuter ? 1 : 0); // Simple UV mapping for cap
+                    normalsArr.push(0, -1, 0); // Pointing down
+                }
             }
 
-            // Connect outer shell bottom (row 0) to inner ring
-            // Outer row 0 indices are 0 to radialSegments
+            // Connect Outer Ring to Inner Ring
+            const outerRingStart = capStartIndex;
+            const innerRingStart = capStartIndex + (radialSegments + 1);
+
             for (let x = 0; x < radialSegments; x++) {
-                const outerCurrent = x;
-                const outerNext = x + 1;
-                const innerCurrent = innerRingStartIndex + x;
-                const innerNext = innerRingStartIndex + x + 1;
+                const outerCurrent = outerRingStart + x;
+                const outerNext = outerRingStart + x + 1;
+                const innerCurrent = innerRingStart + x;
+                const innerNext = innerRingStart + x + 1;
 
                 // Create faces for the ring (facing down)
-                // Order: Outer -> Inner -> InnerNext (to face down)
-                // Wait, standard CCW:
-                // Triangle 1: OuterCurrent, InnerNext, InnerCurrent
-                // Triangle 2: OuterCurrent, OuterNext, InnerNext
+                // We want the normal to point down (0, -1, 0).
+                // Standard CCW winding looking from the "front" (which is bottom here).
+                // So if we look from bottom, vertices should be CCW.
+                // If we look from top (standard), they should be CW.
 
-                indicesArr.push(outerCurrent, innerNext, innerCurrent);
+                // Triangle 1: OuterCurrent -> OuterNext -> InnerNext
                 indicesArr.push(outerCurrent, outerNext, innerNext);
+
+                // Triangle 2: OuterCurrent -> InnerNext -> InnerCurrent
+                indicesArr.push(outerCurrent, innerNext, innerCurrent);
             }
         }
 
@@ -185,7 +291,7 @@ export function CustomLampGeometry({
             uvs: new Float32Array(uvsArr),
             normals: new Float32Array(normalsArr),
         };
-    }, [height, width, twist, ridges, ridgeDepth, profileTop, profileControl1, profileControl2, holeRadius]);
+    }, [height, width, twist, ridges, ridgeDepth, profileTop, profileControl1, profileControl2, holeRadius, ridgeBezier]);
 
     return (
         <bufferGeometry>

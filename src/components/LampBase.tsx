@@ -5,12 +5,14 @@ import * as THREE from 'three';
 import { useMemo } from 'react';
 
 
-interface LampBaseProps {
+import type { ComponentProps } from 'react';
+
+interface LampBaseProps extends ComponentProps<'group'> {
     scale?: number;
     color?: string;
 }
 
-export function LampBase({ scale = 1, color = '#333' }: LampBaseProps) {
+export function LampBase({ scale = 1, color = '#333', ...props }: LampBaseProps) {
     const obj = useLoader(OBJLoader, '/lamp-base.obj');
 
     // Declarative rendering:
@@ -28,7 +30,7 @@ export function LampBase({ scale = 1, color = '#333' }: LampBaseProps) {
     }, [obj]);
 
     return (
-        <group scale={[scale, scale, scale]}>
+        <group scale={[scale, scale, scale]} {...props}>
             {meshes.map((mesh) => (
                 <mesh
                     key={mesh.uuid}
