@@ -13,8 +13,8 @@ export interface LampState {
     ridges: number;
     ridgeDepth: number;
     ridgeProfile: RidgeProfileType;
-    profileControl1: number;
-    profileControl2: number;
+    lampProfile: RidgeProfileType; // Reusing the tuple type [x1, y1, x2, y2]
+    wallThickness: number;
 
     // Material
     color: string;
@@ -33,8 +33,8 @@ export interface LampState {
     setRidges: (ridges: number) => void;
     setRidgeDepth: (depth: number) => void;
     setRidgeProfile: (profile: RidgeProfileType) => void;
-    setProfileControl1: (val: number) => void;
-    setProfileControl2: (val: number) => void;
+    setLampProfile: (profile: RidgeProfileType) => void;
+    setWallThickness: (thickness: number) => void;
     setColor: (color: string) => void;
     setAlpha: (alpha: number) => void;
     setUiMode: (mode: 'simple' | 'advanced') => void;
@@ -51,12 +51,14 @@ export const useLampStore = create<LampState>((set) => ({
     twist: Math.PI * 2,
     ridges: 8,
     ridgeDepth: 5,
-    ridgeProfile: [0.54, 0.05, 0.6, 0.98], // Default organic curve
-    profileControl1: 1.0,
+    ridgeProfile: [0.54, 0.05, 0.6, 0.98], // Default  ridgeProfile: [0.5, 0, 0.5, 1],
+    lampProfile: [0.4, 1, 0.6, 1], // [x1, y1, x2, y2] // Added
+    wallThickness: 4,
+    profileControl1: 1,
     profileControl2: 0.8,
 
-    color: "#ff69b4",
-    alpha: 1,
+    color: "#ffffff",
+    alpha: 0.1,
 
     uiMode: 'simple',
     dimensions: { x: 0, y: 0, z: 0 },
@@ -70,8 +72,8 @@ export const useLampStore = create<LampState>((set) => ({
     setRidges: (ridges) => set({ ridges }),
     setRidgeDepth: (ridgeDepth) => set({ ridgeDepth }),
     setRidgeProfile: (ridgeProfile) => set({ ridgeProfile }),
-    setProfileControl1: (profileControl1) => set({ profileControl1 }),
-    setProfileControl2: (profileControl2) => set({ profileControl2 }),
+    setLampProfile: (lampProfile) => set({ lampProfile }), // Added
+    setWallThickness: (wallThickness) => set({ wallThickness }),
     setColor: (color) => set({ color }),
     setAlpha: (alpha) => set({ alpha }),
     setUiMode: (uiMode) => set({ uiMode }),

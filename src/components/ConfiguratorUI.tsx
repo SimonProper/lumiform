@@ -165,6 +165,159 @@ const BezierEditor = ({
   );
 };
 
+const LampProfileEditor = ({
+  value,
+  onChange,
+  topRatio = 1,
+}: {
+  value: RidgeProfileType;
+  onChange: (v: RidgeProfileType) => void;
+  topRatio?: number;
+}) => {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [dragging, setDragging] = useState<number | null>(null);
+
+  const [x1, y1, x2, y2] = value;
+  const maxScale = 3; // Max radius scale to visualize (Horizontal axis)
+
+  const handlePointerDown = (index: number) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    (e.target as Element).setPointerCapture(e.pointerId);
+    setDragging(index);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (dragging === null || !svgRef.current) return;
+
+    const rect = svgRef.current.getBoundingClientRect();
+
+    // SVG Coordinates (0-1)
+    const svgX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const svgY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+
+    // Map SVG to Bezier Values
+    // SVG X (0-1) -> Radius (Bezier Y) (0-maxScale)
+    const radius = svgX * maxScale;
+
+    // SVG Y (1-0) -> Height (Bezier X) (0-1)
+    // SVG Y=1 (Bottom) is Height=0
+    // SVG Y=0 (Top) is Height=1
+    const height = 1 - svgY;
+
+    const newValue = [...value] as RidgeProfileType;
+    if (dragging === 1) {
+      newValue[0] = parseFloat(height.toFixed(2)); // x1 (Height)
+      newValue[1] = parseFloat(radius.toFixed(2)); // y1 (Radius)
+    } else {
+      newValue[2] = parseFloat(height.toFixed(2)); // x2 (Height)
+      newValue[3] = parseFloat(radius.toFixed(2)); // y2 (Radius)
+    }
+    onChange(newValue);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    setDragging(null);
+    (e.target as Element).releasePointerCapture(e.pointerId);
+  };
+
+  const s = 100;
+
+  // Mapping Functions
+  // Height (Bezier X) -> SVG Y (Bottom to Top)
+  const mapHeight = (h: number) => s - (h * s);
+
+  // Radius (Bezier Y) -> SVG X (Left to Right)
+  const mapRadius = (r: number) => (r / maxScale) * s;
+
+  // Start Point (Base): Height=0, Radius=1
+  const startX = mapRadius(1);
+  const startY = mapHeight(0); // Bottom
+
+  // End Point (Top): Height=1, Radius=topRatio
+  const endX = mapRadius(topRatio);
+  const endY = mapHeight(1); // Top
+
+  // Control Points
+  const cp1x = mapRadius(y1);
+  const cp1y = mapHeight(x1);
+
+  const cp2x = mapRadius(y2);
+  const cp2y = mapHeight(x2);
+
+  const pathD = `M ${startX} ${startY} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${endX} ${endY}`;
+
+  return (
+    <div className="w-full aspect-square bg-muted/30 border rounded-lg p-1 overflow-hidden relative select-none touch-none mb-4">
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${s} ${s}`}
+        className="w-full h-full overflow-visible"
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+      >
+        {/* Grid lines for Radius */}
+        <line x1={mapRadius(1)} y1="0" x2={mapRadius(1)} y2={s} stroke="currentColor" strokeOpacity={0.1} strokeDasharray="4 4" />
+        <line x1={mapRadius(2)} y1="0" x2={mapRadius(2)} y2={s} stroke="currentColor" strokeOpacity={0.1} strokeDasharray="4 4" />
+
+        {/* Connection lines */}
+        <line
+          x1={startX}
+          y1={startY}
+          x2={cp1x}
+          y2={cp1y}
+          stroke="currentColor"
+          className="text-muted-foreground/40"
+          strokeDasharray="2 2"
+        />
+        <line
+          x1={endX}
+          y1={endY}
+          x2={cp2x}
+          y2={cp2y}
+          stroke="currentColor"
+          className="text-muted-foreground/40"
+          strokeDasharray="2 2"
+        />
+
+        {/* Curve */}
+        <path
+          d={pathD}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1"
+          className="text-primary"
+        />
+
+        {/* Start/End Points */}
+        <circle cx={startX} cy={startY} r="2" className="fill-muted-foreground" />
+        <circle cx={endX} cy={endY} r="2" className="fill-muted-foreground" />
+
+        {/* Control Points */}
+        <circle
+          cx={cp1x}
+          cy={cp1y}
+          r="2"
+          className="fill-primary cursor-pointer hover:scale-125 transition-transform origin-center"
+          style={{ transformOrigin: `${cp1x}px ${cp1y}px` }}
+          onPointerDown={handlePointerDown(1)}
+        />
+        <circle
+          cx={cp2x}
+          cy={cp2y}
+          r="2"
+          className="fill-primary cursor-pointer hover:scale-125 transition-transform origin-center"
+          style={{ transformOrigin: `${cp2x}px ${cp2y}px` }}
+          onPointerDown={handlePointerDown(2)}
+        />
+      </svg>
+      <div className="absolute bottom-2 right-2 text-xs text-muted-foreground pointer-events-none">
+        Vertical Profile
+      </div>
+    </div>
+  );
+};
+
 // --- Main UI ---
 
 const PRESETS = [
@@ -217,11 +370,11 @@ export function ConfiguratorUI({
   const ridgeProfile = useLampStore((state) => state.ridgeProfile);
   const setRidgeProfile = useLampStore((state) => state.setRidgeProfile);
 
-  const profileControl1 = useLampStore((state) => state.profileControl1);
-  const setProfileControl1 = useLampStore((state) => state.setProfileControl1);
+  const lampProfile = useLampStore((state) => state.lampProfile);
+  const setLampProfile = useLampStore((state) => state.setLampProfile);
 
-  const profileControl2 = useLampStore((state) => state.profileControl2);
-  const setProfileControl2 = useLampStore((state) => state.setProfileControl2);
+  const wallThickness = useLampStore((state) => state.wallThickness);
+  const setWallThickness = useLampStore((state) => state.setWallThickness);
 
   const color = useLampStore((state) => state.color);
   const setColor = useLampStore((state) => state.setColor);
@@ -290,6 +443,15 @@ export function ConfiguratorUI({
             unit="mm"
             onChange={setTopWidth}
           />
+          <LabelledSlider
+            label="Wall Thickness"
+            value={wallThickness}
+            min={1}
+            max={10}
+            step={0.5}
+            unit="mm"
+            onChange={setWallThickness}
+          />
         </section>
 
         <Separator />
@@ -352,21 +514,12 @@ export function ConfiguratorUI({
 
               <div className="space-y-4">
                 <Label>Vertical Profile</Label>
-                <LabelledSlider
-                  label="Control 1 (Bottom)"
-                  value={profileControl1}
-                  min={0}
-                  max={4}
-                  step={0.05}
-                  onChange={setProfileControl1}
-                />
-                <LabelledSlider
-                  label="Control 2 (Top)"
-                  value={profileControl2}
-                  min={0}
-                  max={4}
-                  step={0.05}
-                  onChange={setProfileControl2}
+                <LampProfileEditor
+                  value={lampProfile}
+                  onChange={setLampProfile}
+                  topRatio={
+                    bottomWidth > 0 ? topWidth / bottomWidth : 1
+                  }
                 />
               </div>
             </div>

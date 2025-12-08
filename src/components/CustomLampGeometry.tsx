@@ -8,40 +8,45 @@ interface CustomLampGeometryProps {
     ridges?: number;
     ridgeDepth?: number;
     // Profile controls (Cubic Bezier)
-    profileTop?: number;      // Width at top (relative to base width)
-    profileControl1?: number; // Control point 1 (pulls lower 1/3)
-    profileControl2?: number; // Control point 2 (pulls upper 2/3)
+    profileTop?: number;      // Ratio of top radius to bottom radius
     holeRadius?: number;      // Radius of the cutout for the base
     ridgeProfile?: [number, number, number, number]; // Bezier control points [x1, y1, x2, y2]
+    lampProfile?: [number, number, number, number]; // Bezier control points [x1, y1, x2, y2]
+    wallThickness?: number;
 }
 
-// Helper class for Cubic Bezier solving (similar to bezier-easing)
-class CubicBezier {
-    cx: number;
-    bx: number;
-    ax: number;
-    cy: number;
-    by: number;
-    ay: number;
+// Helper class for General Cubic Bezier solving
+class GeneralCubicBezier {
+    p0x: number; p0y: number;
+    p1x: number; p1y: number;
+    p2x: number; p2y: number;
+    p3x: number; p3y: number;
 
-    constructor(p1x: number, p1y: number, p2x: number, p2y: number) {
-        // Calculate the polynomial coefficients, implicit first and last control points are (0,0) and (1,1).
-        this.cx = 3.0 * p1x;
+    cx: number; bx: number; ax: number;
+    cy: number; by: number; ay: number;
+
+    constructor(p0x: number, p0y: number, p1x: number, p1y: number, p2x: number, p2y: number, p3x: number, p3y: number) {
+        this.p0x = p0x; this.p0y = p0y;
+        this.p1x = p1x; this.p1y = p1y;
+        this.p2x = p2x; this.p2y = p2y;
+        this.p3x = p3x; this.p3y = p3y;
+
+        // Calculate polynomial coefficients
+        this.cx = 3.0 * (p1x - p0x);
         this.bx = 3.0 * (p2x - p1x) - this.cx;
-        this.ax = 1.0 - this.cx - this.bx;
+        this.ax = p3x - p0x - this.cx - this.bx;
 
-        this.cy = 3.0 * p1y;
+        this.cy = 3.0 * (p1y - p0y);
         this.by = 3.0 * (p2y - p1y) - this.cy;
-        this.ay = 1.0 - this.cy - this.by;
+        this.ay = p3y - p0y - this.cy - this.by;
     }
 
     sampleCurveX(t: number) {
-        // `ax t^3 + bx t^2 + cx t' expanded using Horner's rule.
-        return ((this.ax * t + this.bx) * t + this.cx) * t;
+        return ((this.ax * t + this.bx) * t + this.cx) * t + this.p0x;
     }
 
     sampleCurveY(t: number) {
-        return ((this.ay * t + this.by) * t + this.cy) * t;
+        return ((this.ay * t + this.by) * t + this.cy) * t + this.p0y;
     }
 
     sampleCurveDerivativeX(t: number) {
@@ -49,14 +54,9 @@ class CubicBezier {
     }
 
     solveCurveX(x: number, epsilon: number = 1e-6) {
-        let t0;
-        let t1;
-        let t2;
-        let x2;
-        let d2;
-        let i;
+        let t0, t1, t2, x2, d2, i;
 
-        // First try a few iterations of Newton's method -- normally very fast.
+        // First try Newton's method
         for (t2 = x, i = 0; i < 8; i++) {
             x2 = this.sampleCurveX(t2) - x;
             if (Math.abs(x2) < epsilon) return t2;
@@ -65,7 +65,7 @@ class CubicBezier {
             t2 = t2 - x2 / d2;
         }
 
-        // No solution found - use bi-section
+        // Fallback to bi-section
         t0 = 0.0;
         t1 = 1.0;
         t2 = x;
@@ -89,6 +89,52 @@ class CubicBezier {
     }
 }
 
+// Helper class for Cubic Bezier solving (similar to bezier-easing)
+// This class is specifically for curves from (0,0) to (1,1) with two control points.
+class CubicBezier {
+    cx: number; bx: number; ax: number;
+    cy: number; by: number; ay: number;
+    constructor(p1x: number, p1y: number, p2x: number, p2y: number) {
+        this.cx = 3.0 * p1x;
+        this.bx = 3.0 * (p2x - p1x) - this.cx;
+        this.ax = 1.0 - this.cx - this.bx;
+        this.cy = 3.0 * p1y;
+        this.by = 3.0 * (p2y - p1y) - this.cy;
+        this.ay = 1.0 - this.cy - this.by;
+    }
+    sampleCurveX(t: number) { return ((this.ax * t + this.bx) * t + this.cx) * t; }
+    sampleCurveY(t: number) { return ((this.ay * t + this.by) * t + this.cy) * t; }
+    sampleCurveDerivativeX(t: number) { return (3.0 * this.ax * t + 2.0 * this.bx) * t + this.cx; }
+    solveCurveX(x: number, epsilon: number = 1e-6) {
+        let t0, t1, t2, x2, d2, i;
+
+        // First try Newton's method
+        for (t2 = x, i = 0; i < 8; i++) {
+            x2 = this.sampleCurveX(t2) - x;
+            if (Math.abs(x2) < epsilon) return t2;
+            d2 = this.sampleCurveDerivativeX(t2);
+            if (Math.abs(d2) < 1e-6) break;
+            t2 = t2 - x2 / d2;
+        }
+        // Fallback to bi-section
+        t0 = 0.0;
+        t1 = 1.0;
+        t2 = x;
+        if (t2 < t0) return t0;
+        if (t2 > t1) return t1;
+        while (t0 < t1) {
+            x2 = this.sampleCurveX(t2);
+            if (Math.abs(x2 - x) < epsilon) return t2;
+            if (x2 > x) t1 = t2;
+            else t0 = t2;
+            t2 = (t1 - t0) * 0.5 + t0;
+        }
+        return t2;
+    }
+    solve(x: number) { return this.sampleCurveY(this.solveCurveX(x)); }
+}
+
+
 export function CustomLampGeometry({
     height = 2,
     width = 1,
@@ -96,25 +142,33 @@ export function CustomLampGeometry({
     ridges = 4,
     ridgeDepth = 0.1,
     profileTop = 0.5,
-    profileControl1 = 1,
-    profileControl2 = 1,
     holeRadius = 0,
-    ridgeProfile = [0.5, 0, 0.5, 1], // Default linear-ish
+    ridgeProfile = [0.5, 0, 0.5, 1],
+    lampProfile = [0.4, 1, 0.6, 1],
+    wallThickness = 4,
 }: CustomLampGeometryProps) {
-    // Pre-calculate the bezier solver when the profile changes
+    // Ridge Bezier (Normalized 0-1)
     const ridgeBezier = useMemo(() => {
         const [x1, y1, x2, y2] = ridgeProfile;
-        // Validate inputs to prevent NaNs
-        if (isNaN(x1) || isNaN(y1) || isNaN(x2) || isNaN(y2)) {
-            return new CubicBezier(0.5, 0, 0.5, 1); // Fallback
-        }
+        if (isNaN(x1) || isNaN(y1) || isNaN(x2) || isNaN(y2)) return new CubicBezier(0.5, 0, 0.5, 1);
         return new CubicBezier(x1, y1, x2, y2);
     }, [ridgeProfile]);
 
+    // Lamp Profile Bezier (General)
+    const lampBezier = useMemo(() => {
+        const [x1, y1, x2, y2] = lampProfile;
+        // P0 = (0, 1) -> Height 0, Radius Scale 1 (base width)
+        // P3 = (1, profileTop) -> Height 1, Radius Scale profileTop (top width relative to base)
+        // P1 = (x1, y1)
+        // P2 = (x2, y2)
+        // Note: x values for lampProfile are normalized height (0 to 1), y values are radius scale (relative to base width)
+        return new GeneralCubicBezier(0, 1, x1, y1, x2, y2, 1, profileTop);
+    }, [lampProfile, profileTop]);
+
     const { vertices, indices, uvs, normals } = useMemo(() => {
-        // Resolution parameters - reduced to prevent WebGL context loss
-        const heightSegments = 100;
-        const radialSegments = 100;
+        // Resolution parameters
+        const heightSegments = 200;
+        const radialSegments = 200;
 
         const indicesArr = [];
         const verticesArr = [];
@@ -122,26 +176,14 @@ export function CustomLampGeometry({
         const uvsArr = [];
 
         // Helper function to calculate position at u,v
-        const getPosition = (u: number, v: number) => {
+        const getPosition = (u: number, v: number, offset: number = 0) => {
             // Generate from y=0 upwards
             const currentHeight = v * height;
 
-            // Profile Calculation (Cubic Bezier)
-            // B(t) = (1-t)^3 * P0 + 3(1-t)^2 * t * P1 + 3(1-t) * t^2 * P2 + t^3 * P3
-            // P0 is fixed at 1 (base width)
-            const t = v;
-            const oneMinusT = 1 - t;
-
-            const P0 = 1;
-            const P1 = profileControl1;
-            const P2 = profileControl2;
-            const P3 = profileTop;
-
-            const radiusScale =
-                Math.pow(oneMinusT, 3) * P0 +
-                3 * Math.pow(oneMinusT, 2) * t * P1 +
-                3 * oneMinusT * Math.pow(t, 2) * P2 +
-                Math.pow(t, 3) * P3;
+            // Profile Calculation (Using General Bezier)
+            // v is normalized height (0 to 1)
+            // lampBezier.solve(v) gives the Radius Scale at height v
+            let radiusScale = lampBezier.sampleCurveY(lampBezier.solveCurveX(v)); // Solve for t given x=v, then sample Y at that t
 
             let currentBaseRadius = width * radiusScale;
             if (currentBaseRadius < 0) currentBaseRadius = 0;
@@ -149,27 +191,22 @@ export function CustomLampGeometry({
             const theta = u * Math.PI * 2;
 
             // Apply twist
-            // We want an S-curve for the twist so the ridges start vertical, 
-            // twist in the middle, and end vertical.
-            // Cubic smoothstep: t * t * (3 - 2 * t)
             const twistT = v;
             const smoothTwist = twistT * twistT * (3 - 2 * twistT);
             const currentTwist = twist * smoothTwist;
             const twistedTheta = theta + currentTwist;
 
-            // Apply ridges using the custom bezier profile
+            // Apply ridges
             const sineWave = Math.sin(theta * ridges);
-            const normalizedWave = (sineWave + 1) / 2; // 0 to 1
-
-            // Use the bezier solver to shape the wave
+            const normalizedWave = (sineWave + 1) / 2;
             const shapedWave = ridgeBezier.solve(normalizedWave);
 
-            // NO FADE: Ridges go all the way to the bottom.
-            // The bottom cap will adapt to this wavy shape.
-
-            // Center the wave so it goes in and out (-0.5 to 0.5)
             const ridgeOffset = (shapedWave - 0.5) * ridgeDepth;
-            const currentRadius = currentBaseRadius + ridgeOffset;
+
+            // Apply wall thickness offset
+            // We apply it along the radius for simplicity, though technically should be along normal
+            let currentRadius = currentBaseRadius + ridgeOffset + offset;
+            if (currentRadius < 0.1) currentRadius = 0.1; // Prevent inversion
 
             const x = currentRadius * Math.cos(twistedTheta);
             const z = currentRadius * Math.sin(twistedTheta);
@@ -178,110 +215,231 @@ export function CustomLampGeometry({
             return new THREE.Vector3(x, y, z);
         };
 
-        // 1. Generate Main Shell Vertices
+        let currentVertexIndex = 0;
+
+        // --- 1. OUTER SHELL ---
+        const outerStart = currentVertexIndex;
         for (let y = 0; y <= heightSegments; y++) {
             const v = y / heightSegments;
-
             for (let x = 0; x <= radialSegments; x++) {
                 const u = x / radialSegments;
-
-                // Position
-                const pos = getPosition(u, v);
+                const pos = getPosition(u, v, 0);
                 verticesArr.push(pos.x, pos.y, pos.z);
                 uvsArr.push(u, v);
 
-                // Calculate Normal using finite difference
-                // We pick a tiny offset to find the tangent vectors
+                // Normal
                 const epsilon = 0.001;
-
-                // Tangent along U (around)
-                const posU = getPosition(u + epsilon, v);
+                const posU = getPosition(u + epsilon, v, 0);
                 const tangentU = new THREE.Vector3().subVectors(posU, pos).normalize();
-
-                // Tangent along V (up)
-                const posV = getPosition(u, v + epsilon);
+                const posV = getPosition(u, v + epsilon, 0);
                 const tangentV = new THREE.Vector3().subVectors(posV, pos).normalize();
-
-                // Normal is cross product of tangents
-                // Order matters for direction (outward vs inward)
-                // Cross(V, U) usually gives outward for this coordinate system
                 const normal = new THREE.Vector3().crossVectors(tangentV, tangentU).normalize();
-
                 normalsArr.push(normal.x, normal.y, normal.z);
+                currentVertexIndex++;
             }
         }
 
-        // 2. Generate Main Shell Indices
+        // Indices Outer
         for (let y = 0; y < heightSegments; y++) {
             for (let x = 0; x < radialSegments; x++) {
-                const a = y * (radialSegments + 1) + x;
-                const b = (y + 1) * (radialSegments + 1) + x;
-                const c = (y + 1) * (radialSegments + 1) + (x + 1);
-                const d = y * (radialSegments + 1) + (x + 1);
-
-                // faces
+                const a = outerStart + y * (radialSegments + 1) + x;
+                const b = outerStart + (y + 1) * (radialSegments + 1) + x;
+                const c = outerStart + (y + 1) * (radialSegments + 1) + (x + 1);
+                const d = outerStart + y * (radialSegments + 1) + (x + 1);
                 indicesArr.push(a, b, d);
                 indicesArr.push(b, c, d);
             }
         }
 
-        // 3. Generate Bottom Cap (if holeRadius is provided)
+        // --- 2. INNER SHELL ---
+        const innerStart = currentVertexIndex;
+        for (let y = 0; y <= heightSegments; y++) {
+            const v = y / heightSegments;
+            for (let x = 0; x <= radialSegments; x++) {
+                const u = x / radialSegments;
+                const pos = getPosition(u, v, -wallThickness);
+                verticesArr.push(pos.x, pos.y, pos.z);
+                uvsArr.push(u, v);
+
+                // Normal (Inverted)
+                const epsilon = 0.001;
+                const posU = getPosition(u + epsilon, v, -wallThickness);
+                const tangentU = new THREE.Vector3().subVectors(posU, pos).normalize();
+                const posV = getPosition(u, v + epsilon, -wallThickness);
+                const tangentV = new THREE.Vector3().subVectors(posV, pos).normalize();
+                const normal = new THREE.Vector3().crossVectors(tangentV, tangentU).normalize().negate();
+                normalsArr.push(normal.x, normal.y, normal.z);
+                currentVertexIndex++;
+            }
+        }
+
+        // Indices Inner (Reversed)
+        for (let y = 0; y < heightSegments; y++) {
+            for (let x = 0; x < radialSegments; x++) {
+                const a = innerStart + y * (radialSegments + 1) + x;
+                const b = innerStart + (y + 1) * (radialSegments + 1) + x;
+                const c = innerStart + (y + 1) * (radialSegments + 1) + (x + 1);
+                const d = innerStart + y * (radialSegments + 1) + (x + 1);
+                indicesArr.push(a, d, b);
+                indicesArr.push(b, d, c);
+            }
+        }
+
+        // --- 3. TOP RIM ---
+        // Duplicate vertices for sharp edge
+        const topRimStart = currentVertexIndex;
+
+        // Outer Top Ring (Normal UP)
+        for (let x = 0; x <= radialSegments; x++) {
+            const u = x / radialSegments;
+            const pos = getPosition(u, 1, 0); // v=1 (top), offset=0 (outer)
+            verticesArr.push(pos.x, pos.y, pos.z);
+            uvsArr.push(u, 1);
+            normalsArr.push(0, 1, 0);
+            currentVertexIndex++;
+        }
+
+        // Inner Top Ring (Normal UP)
+        for (let x = 0; x <= radialSegments; x++) {
+            const u = x / radialSegments;
+            const pos = getPosition(u, 1, -wallThickness); // v=1 (top), offset=-thick (inner)
+            verticesArr.push(pos.x, pos.y, pos.z);
+            uvsArr.push(u, 0); // Map to 0 for inner edge
+            normalsArr.push(0, 1, 0);
+            currentVertexIndex++;
+        }
+
+        // Indices Top Rim (FLIPPED WINDING)
+        const outerTopRingStart = topRimStart;
+        const innerTopRingStart = topRimStart + (radialSegments + 1);
+        for (let x = 0; x < radialSegments; x++) {
+            const outCurr = outerTopRingStart + x;
+            const outNext = outerTopRingStart + x + 1;
+            const inCurr = innerTopRingStart + x;
+            const inNext = innerTopRingStart + x + 1;
+
+            // Outer -> Inner (Facing UP)
+            indicesArr.push(outCurr, inCurr, inNext);
+            indicesArr.push(outCurr, inNext, outNext);
+        }
+
+        // --- 4. BOTTOM RIM ---
+        const bottomRimStart = currentVertexIndex;
+
+        // Outer Bottom Ring (Normal DOWN)
+        for (let x = 0; x <= radialSegments; x++) {
+            const u = x / radialSegments;
+            const pos = getPosition(u, 0, 0); // v=0 (bottom), offset=0 (outer)
+            verticesArr.push(pos.x, pos.y, pos.z);
+            uvsArr.push(u, 0);
+            normalsArr.push(0, -1, 0);
+            currentVertexIndex++;
+        }
+
+        // Inner Bottom Ring (Normal DOWN)
+        for (let x = 0; x <= radialSegments; x++) {
+            const u = x / radialSegments;
+            const pos = getPosition(u, 0, -wallThickness); // v=0 (bottom), offset=-thick (inner)
+            verticesArr.push(pos.x, pos.y, pos.z);
+            uvsArr.push(u, 1);
+            normalsArr.push(0, -1, 0);
+            currentVertexIndex++;
+        }
+
+        // Indices Bottom Rim (FLIPPED WINDING)
+        const outerBotRingStart = bottomRimStart;
+        const innerBotRingStart = bottomRimStart + (radialSegments + 1);
+        for (let x = 0; x < radialSegments; x++) {
+            const outCurr = outerBotRingStart + x;
+            const outNext = outerBotRingStart + x + 1;
+            const inCurr = innerBotRingStart + x;
+            const inNext = innerBotRingStart + x + 1;
+
+            // Outer -> Inner (Facing DOWN)
+            indicesArr.push(outCurr, inNext, inCurr);
+            indicesArr.push(outCurr, outNext, inNext);
+        }
+
+        // --- 5. BOTTOM CAP (Connecting Inner Bottom to Hole) ---
         if (holeRadius > 0) {
-            // We need two rings for the bottom cap to ensure flat shading:
-            // 1. Outer ring (duplicates the shell bottom position but with DOWN normals)
-            // 2. Inner ring (at holeRadius with DOWN normals)
+            const capStart = currentVertexIndex;
 
-            const capStartIndex = verticesArr.length / 3;
-
-            // Generate both rings
-            for (let ring = 0; ring < 2; ring++) {
-                const isOuter = ring === 0;
-
-                for (let x = 0; x <= radialSegments; x++) {
-                    const u = x / radialSegments;
-
-                    let xPos, zPos;
-
-                    if (isOuter) {
-                        // For outer ring, use EXACTLY the same position as the shell at v=0
-                        // This guarantees they match perfectly.
-                        const pos = getPosition(u, 0);
-                        xPos = pos.x;
-                        zPos = pos.z;
-                    } else {
-                        // Inner ring is a perfect circle
-                        const theta = u * Math.PI * 2;
-                        xPos = holeRadius * Math.cos(theta);
-                        zPos = holeRadius * Math.sin(theta);
-                    }
-
-                    verticesArr.push(xPos, 0, zPos);
-                    uvsArr.push(u, isOuter ? 1 : 0); // Simple UV mapping for cap
-                    normalsArr.push(0, -1, 0); // Pointing down
-                }
+            // 1. Inner Bottom Ring (Duplicate of Inner Shell Bottom, Normal DOWN)
+            // We reuse the position logic from the inner shell bottom
+            for (let x = 0; x <= radialSegments; x++) {
+                const u = x / radialSegments;
+                const pos = getPosition(u, 0, -wallThickness);
+                verticesArr.push(pos.x, pos.y, pos.z);
+                uvsArr.push(u, 1);
+                normalsArr.push(0, -1, 0);
+                currentVertexIndex++;
             }
 
-            // Connect Outer Ring to Inner Ring
-            const outerRingStart = capStartIndex;
-            const innerRingStart = capStartIndex + (radialSegments + 1);
+            // 2. Hole Ring (At holeRadius, Normal DOWN)
+            for (let x = 0; x <= radialSegments; x++) {
+                const u = x / radialSegments;
+                const theta = u * Math.PI * 2;
+                const xPos = holeRadius * Math.cos(theta);
+                const zPos = holeRadius * Math.sin(theta);
+
+                verticesArr.push(xPos, 0, zPos);
+                uvsArr.push(u, 0);
+                normalsArr.push(0, -1, 0);
+                currentVertexIndex++;
+            }
+
+            // 3. Inner Bottom Ring (Duplicate for TOP face, Normal UP)
+            for (let x = 0; x <= radialSegments; x++) {
+                const u = x / radialSegments;
+                const pos = getPosition(u, 0, -wallThickness);
+                verticesArr.push(pos.x, pos.y, pos.z);
+                uvsArr.push(u, 1);
+                normalsArr.push(0, 1, 0); // UP
+                currentVertexIndex++;
+            }
+
+            // 4. Hole Ring (Duplicate for TOP face, Normal UP)
+            for (let x = 0; x <= radialSegments; x++) {
+                const u = x / radialSegments;
+                const theta = u * Math.PI * 2;
+                const xPos = holeRadius * Math.cos(theta);
+                const zPos = holeRadius * Math.sin(theta);
+
+                verticesArr.push(xPos, 0, zPos);
+                uvsArr.push(u, 0);
+                normalsArr.push(0, 1, 0); // UP
+                currentVertexIndex++;
+            }
+
+            // Indices for Bottom Cap (Facing DOWN)
+            const capOuterStart = capStart;
+            const capInnerStart = capStart + (radialSegments + 1);
 
             for (let x = 0; x < radialSegments; x++) {
-                const outerCurrent = outerRingStart + x;
-                const outerNext = outerRingStart + x + 1;
-                const innerCurrent = innerRingStart + x;
-                const innerNext = innerRingStart + x + 1;
+                const outCurr = capOuterStart + x;
+                const outNext = capOuterStart + x + 1;
+                const inCurr = capInnerStart + x;
+                const inNext = capInnerStart + x + 1;
 
-                // Create faces for the ring (facing down)
-                // We want the normal to point down (0, -1, 0).
-                // Standard CCW winding looking from the "front" (which is bottom here).
-                // So if we look from bottom, vertices should be CCW.
-                // If we look from top (standard), they should be CW.
+                // Outer -> Inner (Facing DOWN)
+                // Same winding as Bottom Rim
+                indicesArr.push(outCurr, inNext, inCurr);
+                indicesArr.push(outCurr, outNext, inNext);
+            }
 
-                // Triangle 1: OuterCurrent -> OuterNext -> InnerNext
-                indicesArr.push(outerCurrent, outerNext, innerNext);
+            // Indices for Top Cap (Facing UP)
+            const topCapOuterStart = capStart + 2 * (radialSegments + 1);
+            const topCapInnerStart = capStart + 3 * (radialSegments + 1);
 
-                // Triangle 2: OuterCurrent -> InnerNext -> InnerCurrent
-                indicesArr.push(outerCurrent, innerNext, innerCurrent);
+            for (let x = 0; x < radialSegments; x++) {
+                const outCurr = topCapOuterStart + x;
+                const outNext = topCapOuterStart + x + 1;
+                const inCurr = topCapInnerStart + x;
+                const inNext = topCapInnerStart + x + 1;
+
+                // Reverse winding for UP facing
+                indicesArr.push(outCurr, inCurr, inNext);
+                indicesArr.push(outCurr, inNext, outNext);
             }
         }
 
@@ -291,7 +449,7 @@ export function CustomLampGeometry({
             uvs: new Float32Array(uvsArr),
             normals: new Float32Array(normalsArr),
         };
-    }, [height, width, twist, ridges, ridgeDepth, profileTop, profileControl1, profileControl2, holeRadius, ridgeBezier]);
+    }, [height, width, twist, ridges, ridgeDepth, profileTop, holeRadius, ridgeBezier, lampBezier, wallThickness]);
 
     return (
         <bufferGeometry>

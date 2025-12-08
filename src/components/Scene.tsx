@@ -28,8 +28,8 @@ function SceneContent({ exportRef }: SceneProps) {
     ridges,
     ridgeDepth,
     ridgeProfile,
-    profileControl1,
-    profileControl2,
+    lampProfile,
+    wallThickness,
     color,
     alpha,
     selectedPart,
@@ -66,9 +66,10 @@ function SceneContent({ exportRef }: SceneProps) {
     ridges,
     ridgeDepth,
     ridgeProfile,
-    profileControl1,
-    profileControl2,
-    selectedPart,
+    lampProfile,
+    wallThickness,
+    color,
+    alpha,
   ]);
 
   // Export Logic
@@ -133,7 +134,8 @@ function SceneContent({ exportRef }: SceneProps) {
         minDistance={10}
         maxDistance={1000}
       />
-      <Environment preset="studio" />
+      <color attach="background" args={["#f0f0f0"]} />
+      <Environment preset="city" environmentIntensity={0.4} background={false} />
       <GizmoHelper alignment="bottom-right" margin={[80, 80]}>
         <GizmoViewcube />
       </GizmoHelper>
@@ -147,8 +149,32 @@ function SceneContent({ exportRef }: SceneProps) {
             updateDimensions(e.eventObject);
           }}
         />
+
+        {/* Light Bulb & Source */}
+        <group position={[0, 45, 0]}>
+          <mesh>
+            <sphereGeometry args={[12, 32, 32]} />
+            <meshStandardMaterial
+              emissive="#ffffee"
+              emissiveIntensity={2}
+              toneMapped={false}
+              color="white"
+            />
+          </mesh>
+          <pointLight
+            intensity={1500}
+            distance={400}
+            decay={1}
+            color="#ffaa00"
+            castShadow
+            shadow-bias={-0.0005}
+            shadow-mapSize={[1024, 1024]}
+          />
+        </group>
+
         <mesh
           position={[0, 0, 0]}
+          receiveShadow
           onClick={(e) => {
             e.stopPropagation();
             setSelectedPart("Shade");
@@ -169,18 +195,34 @@ function SceneContent({ exportRef }: SceneProps) {
                 ? topWidth / 2 / (bottomWidth / 2)
                 : 0.5
             }
-            profileControl1={isFinite(profileControl1) ? profileControl1 : 1.0}
-            profileControl2={isFinite(profileControl2) ? profileControl2 : 0.8}
+            lampProfile={lampProfile}
             ridgeProfile={ridgeProfile}
+            wallThickness={wallThickness}
           />
-          <meshStandardMaterial
+          <meshPhysicalMaterial
             color={color}
-            opacity={alpha}
-            transparent
-            side={2}
+            roughness={0.7} // Balanced roughness
+            metalness={0}
+            transmission={1 - alpha}
+            thickness={4}
+            ior={1.5}
+            side={THREE.FrontSide}
+            clearcoat={0} // Matte finish
+            attenuationDistance={80} // Balanced attenuation
+            attenuationColor={color}
           />
         </mesh>
       </group>
+
+      {/* Floor */}
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, -0.5, 0]}
+        receiveShadow
+      >
+        <planeGeometry args={[2000, 2000]} />
+        <meshStandardMaterial color="#e0e0e0" roughness={0.8} metalness={0.1} />
+      </mesh>
     </>
   );
 }
@@ -192,7 +234,7 @@ export function Scene({ exportRef }: SceneProps) {
   return (
     <div className="w-full h-full relative">
       <Canvas
-        className="h-full w-full"
+        className="h-full w-full bg-[#000]"
         shadows
         camera={{ position: [0, 100, 250], fov: 45 }}
         onPointerMissed={() => {
